@@ -66,6 +66,14 @@ interface Sample {
   loadW: number | null;
   gridW: number | null;
   battW: number | null;
+  /**
+   * RMS volts on each leg, from the first meter in /ivp/meters/readings that
+   * reports a voltage. The meters sit on the house side of the grid relay:
+   * on grid this is the utility's voltage, islanded it is the batteries' own.
+   * null when the request failed; absent from samples older than 2026-12-03.
+   */
+  voltsA: number | null;
+  voltsB: number | null;
 }
 
 /** One grid outage: the stretch during which the system stayed islanded. */
@@ -236,6 +244,11 @@ interface LivedataPayload {
 // /admin/lib/tariff. Only storage_settings.mode is used; the same response
 // also carries a "schedule" block whose battery_mode disagreed with it on
 // 2026-09-29 (self-consumption/30 % vs backup/100 %), so it is left alone.
+// /ivp/meters/readings. All three live meters read the same voltage (checked
+// 2026-12-03 and in both 2026-09-28 captures); unused meter slots read 0.
+// channels[0] and [1] are the two legs. "freq" reads exactly 60.0 in every
+// capture, islanded or not, so it is not recorded.
+interface MeterReading { voltage?: number; channels?: Array<{ voltage?: number }> }
 interface TariffPayload { tariff?: { storage_settings?: { mode?: string } } }
 
 function pickMeter(payload: ProductionPayload | null, section: 'production' | 'consumption', measurementType: string): number | null {
@@ -273,6 +286,21 @@ async function takeSample(): Promise<{ sample: Sample; raw: RawPayloads }> {
     }
     if (status?.connection?.sc_stream === 'enabled') live = status.meters;
   } catch { /* stream unavailable; SOC is the thing that matters */ }
+
+  let voltsA: number | null = null;
+  let voltsB: number | null = null;
+  try {
+    const readings = (await fetchWithFailover('/ivp/meters/readings')) as MeterReading[];
+    const meter = Array.isArray(readings)
+      ? readings.find((entry) => typeof entry?.voltage === 'number' && entry.voltage > 0)
+      : undefined;
+    const leg = (index: number): number | null => {
+      const volts = meter?.channels?.[index]?.voltage;
+      return typeof volts === 'number' ? volts : null;
+    };
+    voltsA = leg(0);
+    voltsB = leg(1);
+  } catch { /* informational; SOC is the thing that matters */ }
 
   // The profile is a setting, not a reading, so a failed read keeps the last
   // one seen rather than blanking it for a sample.
@@ -348,6 +376,8 @@ async function takeSample(): Promise<{ sample: Sample; raw: RawPayloads }> {
     loadW,
     gridW,
     battW,
+    voltsA,
+    voltsB,
   };
   return { sample, raw: { relay, livedata: status } };
 }
@@ -550,7 +580,14 @@ const formatSoc = (soc: number | null): string => (soc === null ? '—' : `${soc
  * directory per outage, named and laid out like deploy/capture-gateway.sh
  * does it (URL path with "/" -> "_"). The files are the parsed responses
  * re-serialized, not the gateway's exact bytes.
+ *
+ * samples.jsonl is this server's own samples from the 10 minutes before the
+ * drop, ending with the one that opened the outage. It is there for the
+ * voltage: once islanded the meters read the batteries' output, so only the
+ * samples from before show what the grid was doing.
  */
+const OUTAGE_LEAD_SECONDS = 600;
+
 function captureOutageOpen(sample: Sample, raw: RawPayloads): void {
   const stamp = new Date(sample.t * 1000).toISOString().replace(/:(\d\d):\d\d\.\d+Z$/, '$1Z');
   const dir = path.join(CONFIG.outageCapturesDir, `${stamp}-outage-open`);
@@ -566,7 +603,10 @@ function captureOutageOpen(sample: Sample, raw: RawPayloads): void {
       fs.writeFileSync(path.join(dir, name), JSON.stringify(payload, null, 2) + '\n');
       saved.push(name);
     }
-    console.log(`[outage] captured ${saved.length ? saved.join(', ') : 'nothing (neither request answered)'} in ${dir}`);
+    const lead = [...history.filter((row) => row.t >= sample.t - OUTAGE_LEAD_SECONDS), sample];
+    fs.writeFileSync(path.join(dir, 'samples.jsonl'), lead.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    saved.push(`samples.jsonl (${lead.length} samples)`);
+    console.log(`[outage] captured ${saved.join(', ')} in ${dir}`);
   } catch (err) {
     console.error('[outage] capture failed:', (err as Error).message);
   }

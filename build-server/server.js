@@ -178,6 +178,21 @@ async function takeSample() {
             live = status.meters;
     }
     catch { /* stream unavailable; SOC is the thing that matters */ }
+    let voltsA = null;
+    let voltsB = null;
+    try {
+        const readings = (await fetchWithFailover('/ivp/meters/readings'));
+        const meter = Array.isArray(readings)
+            ? readings.find((entry) => typeof entry?.voltage === 'number' && entry.voltage > 0)
+            : undefined;
+        const leg = (index) => {
+            const volts = meter?.channels?.[index]?.voltage;
+            return typeof volts === 'number' ? volts : null;
+        };
+        voltsA = leg(0);
+        voltsB = leg(1);
+    }
+    catch { /* informational; SOC is the thing that matters */ }
     // The profile is a setting, not a reading, so a failed read keeps the last
     // one seen rather than blanking it for a sample.
     let profile = latest?.profile ?? null;
@@ -255,6 +270,8 @@ async function takeSample() {
         loadW,
         gridW,
         battW,
+        voltsA,
+        voltsB,
     };
     return { sample, raw: { relay, livedata: status } };
 }
@@ -463,7 +480,13 @@ const formatSoc = (soc) => (soc === null ? '—' : `${soc}%`);
  * directory per outage, named and laid out like deploy/capture-gateway.sh
  * does it (URL path with "/" -> "_"). The files are the parsed responses
  * re-serialized, not the gateway's exact bytes.
+ *
+ * samples.jsonl is this server's own samples from the 10 minutes before the
+ * drop, ending with the one that opened the outage. It is there for the
+ * voltage: once islanded the meters read the batteries' output, so only the
+ * samples from before show what the grid was doing.
  */
+const OUTAGE_LEAD_SECONDS = 600;
 function captureOutageOpen(sample, raw) {
     const stamp = new Date(sample.t * 1000).toISOString().replace(/:(\d\d):\d\d\.\d+Z$/, '$1Z');
     const dir = path.join(CONFIG.outageCapturesDir, `${stamp}-outage-open`);
@@ -480,7 +503,10 @@ function captureOutageOpen(sample, raw) {
             fs.writeFileSync(path.join(dir, name), JSON.stringify(payload, null, 2) + '\n');
             saved.push(name);
         }
-        console.log(`[outage] captured ${saved.length ? saved.join(', ') : 'nothing (neither request answered)'} in ${dir}`);
+        const lead = [...history.filter((row) => row.t >= sample.t - OUTAGE_LEAD_SECONDS), sample];
+        fs.writeFileSync(path.join(dir, 'samples.jsonl'), lead.map((row) => JSON.stringify(row)).join('\n') + '\n');
+        saved.push(`samples.jsonl (${lead.length} samples)`);
+        console.log(`[outage] captured ${saved.join(', ')} in ${dir}`);
     }
     catch (err) {
         console.error('[outage] capture failed:', err.message);

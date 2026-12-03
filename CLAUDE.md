@@ -22,7 +22,8 @@ run as an unattended appliance.
   `/ivp/ensemble/relay` (`mains_oper_state` "open" = islanded — verified in
   the 2026-09-28 outage; secctrl's `offgrid_secctrl.is_active` stayed false),
   `/ivp/livedata/status` (solar/load/grid/battery, milliwatts — divide by
-  1000; `main_relay_state` 0 = islanded), `/production.json?details=1`
+  1000; `main_relay_state` 0 = islanded), `/ivp/meters/readings` (per-meter `voltage` and
+  per-leg `channels[].voltage`; `freq` always reads 60.0), `/production.json?details=1`
   (fallback only — its meters all read 0 W while islanded, and it answered
   in 4–10 s during the outage), `/admin/lib/tariff` (`tariff.storage_settings.mode`
   = battery profile: `backup` / `self-consumption` / `economy`, shown as the
@@ -49,7 +50,12 @@ run as an unattended appliance.
   never pruned, rewritten atomically on every sample while an outage is open
   so it survives a restart. `[outage]` lines in `monitor.log` mark start/end.
   The relay and livedata responses behind the sample that opens an outage are
-  saved to `outage-captures/<UTC timestamp>-outage-open/` (never pruned).
+  saved to `outage-captures/<UTC timestamp>-outage-open/` (never pruned),
+  with `samples.jsonl` — the 10 minutes of samples before the drop.
+- Every sample carries per-leg RMS voltage (`voltsA`/`voltsB`, from the first
+  live meter in `/ivp/meters/readings`). The meters are on the house side of
+  the relay: grid voltage on grid, the batteries' own 120.0 V islanded. On
+  grid it read 125–126.4 V per leg on 2026-09-28 and 2026-12-03.
 - Secrets/state never in git: `.enphase_token`, `.enphase_credentials.json`,
   `history.jsonl`, `outages.jsonl`, `outage-captures/`, `*.log`, `cert.pem`, `key.pem` (see .gitignore).
 

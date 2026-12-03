@@ -27,6 +27,9 @@ export interface Sample {
   gridW: number | null;
   /** Positive discharges the battery, negative charges it. */
   battW: number | null;
+  /** RMS volts per leg; absent from samples recorded before 2026-12-03. */
+  voltsA?: number | null;
+  voltsB?: number | null;
 }
 
 export interface GatewayError {

@@ -151,7 +151,9 @@ file. Nothing on the appliance is touched. Take a new snapshot with
 - `outage-captures/<UTC timestamp>-outage-open/` — the gateway's
   `/ivp/ensemble/relay` and `/ivp/livedata/status` responses behind the sample
   that opened each outage (`ivp_ensemble_relay.json`,
-  `ivp_livedata_status.json`); kept forever, not in git.
+  `ivp_livedata_status.json`), plus `samples.jsonl`: the server's own samples
+  from the 10 minutes before the drop, for the per-leg voltage (`voltsA`,
+  `voltsB`) leading up to it. Kept forever, not in git.
 - `.enphase_credentials.json` — only if you created it; never written by the server
 
 ## Notes
