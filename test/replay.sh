@@ -29,6 +29,7 @@ GATEWAY_HOST=127.0.0.1:$GW_PORT GATEWAY_FALLBACK=127.0.0.1:$GW_PORT \
 PORT=8443 HTTP_PORT=8080 \
 HISTORY_FILE="$WORK/history.jsonl" OUTAGES_FILE="$WORK/outages.jsonl" \
 OUTAGE_CAPTURES_DIR="$WORK/outage-captures" \
+SAMPLE_SECONDS="${SAMPLE_SECONDS:-30}" OUTAGE_LEAD_SECONDS="${OUTAGE_LEAD_SECONDS:-600}" \
 TLS_CERT="$WORK/cert.pem" TLS_KEY="$WORK/key.pem" \
 node "$ROOT/build-server/server.js" > "$WORK/server.log" 2>&1 &
 SRV_PID=$!

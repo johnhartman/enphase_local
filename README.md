@@ -117,7 +117,8 @@ router dies mid-outage.
 | `HISTORY_HOURS` | `48` | History retention |
 | `HISTORY_FILE` | `history.jsonl` | Rolling sample history |
 | `OUTAGES_FILE` | `outages.jsonl` | Grid outage log |
-| `OUTAGE_CAPTURES_DIR` | `outage-captures` | Gateway responses saved when an outage opens |
+| `OUTAGE_CAPTURES_DIR` | `outage-captures` | Gateway responses and samples saved for each outage |
+| `OUTAGE_LEAD_SECONDS` | `600` | How long before the drop and after the restore an outage capture's samples reach |
 | `GATEWAY_SERIAL` | `482513006020` | Used in renewal URLs |
 
 ## Rebuilding after changes
@@ -153,7 +154,9 @@ file. Nothing on the appliance is touched. Take a new snapshot with
   that opened each outage (`ivp_ensemble_relay.json`,
   `ivp_livedata_status.json`), plus `samples.jsonl`: the server's own samples
   from the 10 minutes before the drop, for the per-leg voltage (`voltsA`,
-  `voltsB`) leading up to it. Kept forever, not in git.
+  `voltsB`) leading up to it, and `samples-after-open.jsonl`: the samples
+  during the outage and for 10 minutes after the grid returned, written once
+  it closes. Kept forever, not in git.
 - `.enphase_credentials.json` — only if you created it; never written by the server
 
 ## Notes

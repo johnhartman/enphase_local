@@ -30,6 +30,8 @@ export interface Sample {
   /** RMS volts per leg; absent from samples recorded before 2026-12-03. */
   voltsA?: number | null;
   voltsB?: number | null;
+  /** Gateway timestamp of the meter reading behind the voltages. */
+  voltsT?: number | null;
 }
 
 export interface GatewayError {

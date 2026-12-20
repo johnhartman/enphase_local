@@ -41,6 +41,9 @@ const CONFIG = {
   historyFile: process.env.HISTORY_FILE || path.join(ROOT, 'history.jsonl'),
   outagesFile: process.env.OUTAGES_FILE || path.join(ROOT, 'outages.jsonl'),
   outageCapturesDir: process.env.OUTAGE_CAPTURES_DIR || path.join(ROOT, 'outage-captures'),
+  // How much of the sample history is kept with an outage capture: this long
+  // before the drop, and this long after the grid returns.
+  outageLeadSeconds: Number(process.env.OUTAGE_LEAD_SECONDS || 600),
   requestTimeoutMs: 20000,
   serial: process.env.GATEWAY_SERIAL || '482513006020',
 };
@@ -74,6 +77,12 @@ interface Sample {
    */
   voltsA: number | null;
   voltsB: number | null;
+  /**
+   * The gateway's own timestamp (Unix seconds) on the meter reading the
+   * voltages came from, so a stale reading can be told from a fresh one.
+   * Absent from samples older than 2026-12-20.
+   */
+  voltsT: number | null;
 }
 
 /** One grid outage: the stretch during which the system stayed islanded. */
@@ -248,7 +257,7 @@ interface LivedataPayload {
 // 2026-12-03 and in both 2026-09-28 captures); unused meter slots read 0.
 // channels[0] and [1] are the two legs. "freq" reads exactly 60.0 in every
 // capture, islanded or not, so it is not recorded.
-interface MeterReading { voltage?: number; channels?: Array<{ voltage?: number }> }
+interface MeterReading { timestamp?: number; voltage?: number; channels?: Array<{ voltage?: number }> }
 interface TariffPayload { tariff?: { storage_settings?: { mode?: string } } }
 
 function pickMeter(payload: ProductionPayload | null, section: 'production' | 'consumption', measurementType: string): number | null {
@@ -289,6 +298,7 @@ async function takeSample(): Promise<{ sample: Sample; raw: RawPayloads }> {
 
   let voltsA: number | null = null;
   let voltsB: number | null = null;
+  let voltsT: number | null = null;
   try {
     const readings = (await fetchWithFailover('/ivp/meters/readings')) as MeterReading[];
     const meter = Array.isArray(readings)
@@ -300,6 +310,7 @@ async function takeSample(): Promise<{ sample: Sample; raw: RawPayloads }> {
     };
     voltsA = leg(0);
     voltsB = leg(1);
+    voltsT = typeof meter?.timestamp === 'number' ? meter.timestamp : null;
   } catch { /* informational; SOC is the thing that matters */ }
 
   // The profile is a setting, not a reading, so a failed read keeps the last
@@ -378,6 +389,7 @@ async function takeSample(): Promise<{ sample: Sample; raw: RawPayloads }> {
     battW,
     voltsA,
     voltsB,
+    voltsT,
   };
   return { sample, raw: { relay, livedata: status } };
 }
@@ -426,6 +438,7 @@ function rewriteHistory(): void {
 function recordSample(sample: Sample, raw: RawPayloads): void {
   trackOutage(history[history.length - 1] ?? null, sample, raw);
   history.push(sample);
+  captureOutageTail(sample);
   fs.appendFile(CONFIG.historyFile, JSON.stringify(sample) + '\n', (err) => {
     if (err) console.error('[history] append failed:', err.message);
   });
@@ -586,11 +599,40 @@ const formatSoc = (soc: number | null): string => (soc === null ? '—' : `${soc
  * voltage: once islanded the meters read the batteries' output, so only the
  * samples from before show what the grid was doing.
  */
-const OUTAGE_LEAD_SECONDS = 600;
+/** The capture directory of the outage that started at this Unix second. */
+function outageCaptureDir(startTime: number): string {
+  const stamp = new Date(startTime * 1000).toISOString().replace(/:(\d\d):\d\d\.\d+Z$/, '$1Z');
+  return path.join(CONFIG.outageCapturesDir, `${stamp}-outage-open`);
+}
+
+/**
+ * Once an outage has closed, keep its samples: everything after the opening
+ * sample (which ends samples.jsonl) through the lead time after the grid
+ * returned, in samples-after-open.jsonl. Rewritten on every sample from the
+ * closing one until that time has passed, and worked out from the outage log
+ * alone, so a restart in between loses nothing. Without it the rolling history drops
+ * a short outage 48 h later. An outage longer than the history keeps only
+ * what the history still holds when it closes.
+ */
+function captureOutageTail(sample: Sample): void {
+  const last = outages[outages.length - 1];
+  if (!last || last.endTime === null) return;
+  if (sample.t > last.endTime + CONFIG.outageLeadSeconds + CONFIG.sampleSeconds) return;
+  const dir = outageCaptureDir(last.startTime);
+  const rows = history.filter((row) => row.t > last.startTime);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'samples-after-open.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    if (sample.t === last.endTime) {
+      console.log(`[outage] saving samples-after-open.jsonl in ${dir} for the next ${formatSpan(CONFIG.outageLeadSeconds)}`);
+    }
+  } catch (err) {
+    console.error('[outage] capture failed:', (err as Error).message);
+  }
+}
 
 function captureOutageOpen(sample: Sample, raw: RawPayloads): void {
-  const stamp = new Date(sample.t * 1000).toISOString().replace(/:(\d\d):\d\d\.\d+Z$/, '$1Z');
-  const dir = path.join(CONFIG.outageCapturesDir, `${stamp}-outage-open`);
+  const dir = outageCaptureDir(sample.t);
   const files: Array<[string, unknown]> = [
     ['ivp_ensemble_relay.json', raw.relay],
     ['ivp_livedata_status.json', raw.livedata],
@@ -603,7 +645,7 @@ function captureOutageOpen(sample: Sample, raw: RawPayloads): void {
       fs.writeFileSync(path.join(dir, name), JSON.stringify(payload, null, 2) + '\n');
       saved.push(name);
     }
-    const lead = [...history.filter((row) => row.t >= sample.t - OUTAGE_LEAD_SECONDS), sample];
+    const lead = [...history.filter((row) => row.t >= sample.t - CONFIG.outageLeadSeconds), sample];
     fs.writeFileSync(path.join(dir, 'samples.jsonl'), lead.map((row) => JSON.stringify(row)).join('\n') + '\n');
     saved.push(`samples.jsonl (${lead.length} samples)`);
     console.log(`[outage] captured ${saved.join(', ')} in ${dir}`);

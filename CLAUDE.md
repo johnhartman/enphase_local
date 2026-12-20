@@ -51,9 +51,12 @@ run as an unattended appliance.
   so it survives a restart. `[outage]` lines in `monitor.log` mark start/end.
   The relay and livedata responses behind the sample that opens an outage are
   saved to `outage-captures/<UTC timestamp>-outage-open/` (never pruned),
-  with `samples.jsonl` — the 10 minutes of samples before the drop.
+  with `samples.jsonl` — the 10 minutes of samples before the drop — and,
+  once it closes, `samples-after-open.jsonl` — the samples during it and for
+  10 minutes after (`OUTAGE_LEAD_SECONDS`).
 - Every sample carries per-leg RMS voltage (`voltsA`/`voltsB`, from the first
-  live meter in `/ivp/meters/readings`). The meters are on the house side of
+  live meter in `/ivp/meters/readings`, with that reading's own gateway
+  timestamp as `voltsT`). The meters are on the house side of
   the relay: grid voltage on grid, the batteries' own 120.0 V islanded. On
   grid it read 125–126.4 V per leg on 2026-09-28 and 2026-12-03.
 - Secrets/state never in git: `.enphase_token`, `.enphase_credentials.json`,
